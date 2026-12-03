@@ -1,0 +1,2 @@
+[console_scripts]
+process-watchdog = process_watchdog.main:main

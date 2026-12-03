@@ -1,0 +1,88 @@
+Metadata-Version: 2.4
+Name: process-watchdog
+Version: 0.1.0
+Summary: Cross-platform GUI utility to detect and reset hung system and user processes.
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: psutil>=5.9.8
+Requires-Dist: PySide6>=6.7.0
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0.0; extra == "dev"
+Requires-Dist: pytest-qt>=4.4.0; extra == "dev"
+
+# Process Watchdog (Cross-Platform)
+
+A cross-platform desktop application built with **Python**, **PySide6 (Qt 6)**, and **psutil** to monitor system-wide and user-level processes across **Windows, Linux, and macOS**, highlight hung/unresponsive processes, and safely reset (terminate and restart) them.
+
+## Features
+
+- **Cross-Platform Support:** Works natively on Windows, Linux, and macOS (`Darwin`).
+- **System-Wide & User Scopes:** Filter between all running system processes or only processes owned by the current user.
+- **Hung Process Highlighting:** Automatically identifies hung processes (Zombie status, sustained high CPU spikes, or Windows `NOT RESPONDING` UI states) and highlights them with an **orange background** and **bold black text**.
+- **Interactive Selection & Reset:** Click any process row in the table and click **Reset Selected Process** to gracefully terminate (with forced fallback) and relaunch the application.
+- **Git & GitHub Ready:** Organized with a standard `src/` layout, `pyproject.toml`, `.gitignore`, and a `pytest` + `pytest-qt` test suite.
+
+## Project Structure
+
+```text
+process-watchdog/
+├── .gitignore
+├── pyproject.toml
+├── requirements.txt
+├── README.md
+├── src/
+│   └── process_watchdog/
+│       ├── __init__.py
+│       ├── detector.py      # Cross-platform process scanning & reset logic
+│       ├── gui.py           # PySide6 desktop GUI with orange/bold highlighting
+│       └── main.py          # Application entry point
+└── tests/
+    ├── __init__.py
+    ├── test_detector.py     # Unit tests for detection & OS-specific resets
+    └── test_gui.py          # GUI tests for row styling & reset button actions
+```
+
+## Setup & Installation
+
+1. **Clone or extract the repository:**
+   ```bash
+   cd process-watchdog
+   ```
+
+2. **Create and activate a virtual environment:**
+   - **macOS / Linux:**
+     ```bash
+     python3 -m venv .venv
+     source .venv/bin/activate
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     python -m venv .venv
+     .venv\Scripts\Activate.ps1
+     ```
+
+3. **Install dependencies (including dev/test tools):**
+   ```bash
+   pip install -e ".[dev]"
+   ```
+   *(Alternatively: `pip install -r requirements.txt`)*
+
+## Usage
+
+Run the application:
+```bash
+process-watchdog
+```
+Or run directly via Python:
+```bash
+PYTHONPATH=src python -m process_watchdog.main
+```
+
+> **Note on Permissions:** Viewing or resetting system-wide processes owned by other users or root/SYSTEM requires running your terminal as **Administrator** (Windows) or with **`sudo`** (Linux/macOS).
+
+## Running Tests
+
+Run the automated test suite with `pytest`:
+```bash
+pytest -v
+```

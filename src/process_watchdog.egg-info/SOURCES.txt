@@ -1,0 +1,14 @@
+README.md
+pyproject.toml
+src/process_watchdog/__init__.py
+src/process_watchdog/detector.py
+src/process_watchdog/gui.py
+src/process_watchdog/main.py
+src/process_watchdog.egg-info/PKG-INFO
+src/process_watchdog.egg-info/SOURCES.txt
+src/process_watchdog.egg-info/dependency_links.txt
+src/process_watchdog.egg-info/entry_points.txt
+src/process_watchdog.egg-info/requires.txt
+src/process_watchdog.egg-info/top_level.txt
+tests/test_detector.py
+tests/test_gui.py
