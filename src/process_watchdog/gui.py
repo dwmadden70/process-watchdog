@@ -1,6 +1,22 @@
-from typing import Dict, List, Optional, Tuple
-from PySide6.QtCore import QPoint, QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QPainter, QPen, QPixmap
+from __future__ import annotations
+
+import math
+from typing import ClassVar
+
+from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QFont,
+    QIcon,
+    QMoveEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -25,198 +41,74 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
 from process_watchdog.detector import ProcessInfo, ProcessScanner, reset_process
 
 
-AUTO_REFRESH_OPTIONS: List[Tuple[str, int, str]] = [
-    ("30 secs", 30 * 1000, "30s"),
-    ("1 min", 60 * 1000, "1m"),
-    ("3 min", 3 * 60 * 1000, "3m"),
-    ("5 min", 5 * 60 * 1000, "5m"),
-]
-DEFAULT_REFRESH_INTERVAL_MS = 5 * 60 * 1000
-DEFAULT_CPU_THRESHOLD = 90.0
+def _render_gear_pixmap(logical_size: int, scale: int = 1) -> QPixmap:
+    """Renders a sharp, high-contrast 6-tooth mechanical gear at an exact pixel size."""
+    px = logical_size * scale
+    pixmap = QPixmap(px, px)
+    pixmap.setDevicePixelRatio(float(scale))
+    pixmap.fill(Qt.GlobalColor.transparent)
 
-
-def create_gear_icon(size: int = 18) -> QIcon:
-    """Draws a crisp, antialiased high-DPI gear icon."""
-    dpr = 2
-    px = QPixmap(size * dpr, size * dpr)
-    px.setDevicePixelRatio(dpr)
-    px.fill(Qt.GlobalColor.transparent)
-
-    painter = QPainter(px)
+    painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.translate(size / 2.0, size / 2.0)
 
-    color = QColor("#2C3E50")
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QBrush(color))
+    s = float(logical_size)
+    cx, cy = s / 2.0, s / 2.0
+    outer_r = s * 0.44
+    root_r = s * 0.31
+    hole_r = s * 0.14
+    teeth = 6
 
-    # Draw 8 gear teeth around the perimeter
-    num_teeth = 8
-    for i in range(num_teeth):
-        painter.save()
-        painter.rotate(i * (360.0 / num_teeth))
-        painter.drawRoundedRect(-1.5, -8.2, 3.0, 3.2, 0.7, 0.7)
-        painter.restore()
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.OddEvenFill)
 
-    # Outer ring and hollow center
-    painter.setPen(QPen(color, 2.3))
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawEllipse(-4.6, -4.6, 9.2, 9.2)
+    step = (2.0 * math.pi) / teeth
+    for i in range(teeth):
+        base = i * step - math.pi / 2.0
+        a0 = base - step * 0.24
+        a1 = base - step * 0.15
+        a2 = base + step * 0.15
+        a3 = base + step * 0.24
+        a4 = base + step * 0.50
+
+        pts = [
+            (cx + root_r * math.cos(a0), cy + root_r * math.sin(a0)),
+            (cx + outer_r * math.cos(a1), cy + outer_r * math.sin(a1)),
+            (cx + outer_r * math.cos(a2), cy + outer_r * math.sin(a2)),
+            (cx + root_r * math.cos(a3), cy + root_r * math.sin(a3)),
+            (cx + root_r * math.cos(a4), cy + root_r * math.sin(a4)),
+        ]
+        if i == 0:
+            path.moveTo(*pts[0])
+        else:
+            path.lineTo(*pts[0])
+        for x, y in pts[1:]:
+            path.lineTo(x, y)
+
+    path.closeSubpath()
+    path.addEllipse(QPoint(round(cx), round(cy)), hole_r, hole_r)
+
+    pen = QPen(QColor("#1E293B"))
+    pen.setWidthF(max(1.1, s * 0.065))
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(QBrush(QColor("#94A3B8")))
+    painter.drawPath(path)
 
     painter.end()
-    return QIcon(px)
+    return pixmap
 
 
-class SetupDialog(QDialog):
-    """Modal configuration dialog confined within the parent window's bounds."""
-
-    def __init__(
-        self,
-        parent: QWidget,
-        current_interval_ms: int,
-        current_cpu_threshold: float,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Setup")
-        self.setModal(True)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-
-        layout = QVBoxLayout(self)
-
-        # Auto-Refresh interval group
-        refresh_group = QGroupBox("Auto-Refresh Interval")
-        refresh_layout = QVBoxLayout(refresh_group)
-
-        self.button_group = QButtonGroup(self)
-        self.button_group.setExclusive(True)
-        self._radios: Dict[int, QRadioButton] = {}
-
-        matched_existing = False
-        for label, interval_ms, _short in AUTO_REFRESH_OPTIONS:
-            radio = QRadioButton(label)
-            self.button_group.addButton(radio, interval_ms)
-            refresh_layout.addWidget(radio)
-            self._radios[interval_ms] = radio
-            if interval_ms == current_interval_ms:
-                radio.setChecked(True)
-                matched_existing = True
-
-        if not matched_existing:
-            self._radios[DEFAULT_REFRESH_INTERVAL_MS].setChecked(True)
-
-        layout.addWidget(refresh_group)
-
-        # CPU % threshold slider + spinner group
-        cpu_group = QGroupBox("Hung Detection Threshold (CPU %)")
-        cpu_layout = QVBoxLayout(cpu_group)
-
-        cpu_desc = QLabel("Flag processes exceeding this CPU percentage as hung:")
-        cpu_desc.setWordWrap(True)
-        cpu_layout.addWidget(cpu_desc)
-
-        controls_row = QHBoxLayout()
-        self.cpu_slider = QSlider(Qt.Orientation.Horizontal)
-        self.cpu_slider.setRange(50, 1000)  # Represents 5.0% to 100.0% in 0.1% steps
-        self.cpu_slider.setSingleStep(10)
-        self.cpu_slider.setPageStep(50)
-
-        self.cpu_spinbox = QDoubleSpinBox()
-        self.cpu_spinbox.setRange(5.0, 100.0)
-        self.cpu_spinbox.setSingleStep(1.0)
-        self.cpu_spinbox.setDecimals(1)
-        self.cpu_spinbox.setSuffix(" %")
-
-        clamped_cpu = max(5.0, min(100.0, float(current_cpu_threshold)))
-        self.cpu_spinbox.setValue(clamped_cpu)
-        self.cpu_slider.setValue(int(round(clamped_cpu * 10)))
-
-        self.cpu_slider.valueChanged.connect(self._on_slider_changed)
-        self.cpu_spinbox.valueChanged.connect(self._on_spinbox_changed)
-
-        controls_row.addWidget(self.cpu_slider, stretch=1)
-        controls_row.addWidget(self.cpu_spinbox)
-        cpu_layout.addLayout(controls_row)
-
-        layout.addWidget(cpu_group)
-
-        # Dialog buttons (including Reset Defaults)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
-            | QDialogButtonBox.StandardButton.RestoreDefaults
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        restore_btn = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
-        if restore_btn is not None:
-            restore_btn.clicked.connect(self._restore_defaults)
-        layout.addWidget(buttons)
-
-        self._confine_to_parent(center=True)
-
-    def _on_slider_changed(self, raw_val: int) -> None:
-        self.cpu_spinbox.blockSignals(True)
-        self.cpu_spinbox.setValue(raw_val / 10.0)
-        self.cpu_spinbox.blockSignals(False)
-
-    def _on_spinbox_changed(self, val: float) -> None:
-        self.cpu_slider.blockSignals(True)
-        self.cpu_slider.setValue(int(round(val * 10)))
-        self.cpu_slider.blockSignals(False)
-
-    def _restore_defaults(self) -> None:
-        self._radios[DEFAULT_REFRESH_INTERVAL_MS].setChecked(True)
-        self.cpu_spinbox.setValue(DEFAULT_CPU_THRESHOLD)
-
-    def selected_interval_ms(self) -> int:
-        checked_id = self.button_group.checkedId()
-        return checked_id if checked_id > 0 else DEFAULT_REFRESH_INTERVAL_MS
-
-    def selected_cpu_threshold(self) -> float:
-        return round(self.cpu_spinbox.value(), 1)
-
-    def _parent_global_rect(self):
-        parent = self.parentWidget()
-        if parent is None:
-            return None
-        top_left = parent.mapToGlobal(QPoint(0, 0))
-        return top_left, parent.width(), parent.height()
-
-    def _confine_to_parent(self, center: bool = False) -> None:
-        bounds = self._parent_global_rect()
-        if bounds is None:
-            return
-        top_left, p_width, p_height = bounds
-
-        max_w = max(220, p_width - 24)
-        max_h = max(220, p_height - 24)
-        self.setMaximumSize(max_w, max_h)
-        self.adjustSize()
-
-        dlg_w = min(max(self.width(), 320), max_w)
-        dlg_h = min(self.height(), max_h)
-        self.resize(dlg_w, dlg_h)
-
-        if center:
-            x = top_left.x() + (p_width - dlg_w) // 2
-            y = top_left.y() + (p_height - dlg_h) // 2
-        else:
-            x = max(top_left.x(), min(self.x(), top_left.x() + p_width - dlg_w))
-            y = max(top_left.y(), min(self.y(), top_left.y() + p_height - dlg_h))
-
-        if self.x() != x or self.y() != y:
-            self.move(x, y)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._confine_to_parent(center=True)
-
-    def moveEvent(self, event) -> None:
-        super().moveEvent(event)
-        self._confine_to_parent(center=False)
+def create_gear_icon() -> QIcon:
+    """Creates a multi-resolution QIcon so Qt never blurs or downscales the gear."""
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 48):
+        icon.addPixmap(_render_gear_pixmap(size, scale=1))
+        icon.addPixmap(_render_gear_pixmap(size, scale=2))
+    return icon
 
 
 class SortableTableItem(QTableWidgetItem):
@@ -237,7 +129,7 @@ class ScanWorker(QThread):
         self,
         scanner: ProcessScanner,
         user_only: bool,
-        cpu_threshold: float = DEFAULT_CPU_THRESHOLD,
+        cpu_threshold: float = 90.0,
     ) -> None:
         super().__init__()
         self.scanner = scanner
@@ -252,45 +144,206 @@ class ScanWorker(QThread):
         self.finished.emit(processes)
 
 
-class WatchdogWindow(QMainWindow):
-    DEFAULT_NAME_WIDTH = 160
-    SETTINGS_ORG = "ProcessWatchdog"
-    SETTINGS_APP = "ProcessWatchdog"
+class SetupDialog(QDialog):
+    """Modal setup dialog confined within the parent window's bounds."""
+
+    INTERVAL_OPTIONS: tuple[tuple[str, int]] = (
+        ("30 secs", 30_000),
+        ("1 min", 60_000),
+        ("3 min", 180_000),
+        ("5 min", 300_000),
+    )
+    DEFAULT_INTERVAL_MS = 300_000
+    DEFAULT_CPU_THRESHOLD = 90.0
 
     def __init__(
         self,
-        scanner: Optional[ProcessScanner] = None,
-        settings: Optional[QSettings] = None,
+        parent: QWidget,
+        current_interval_ms: int = DEFAULT_INTERVAL_MS,
+        current_cpu_threshold: float = DEFAULT_CPU_THRESHOLD,
     ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Setup")
+        self.setModal(True)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+
+        parent_rect = self._parent_global_rect()
+        max_w = max(1, parent_rect.width() - 32)
+        max_h = max(1, parent_rect.height() - 32)
+        self.setMaximumSize(max_w, max_h)
+        self.resize(min(380, max_w), min(330, max_h))
+
+        layout = QVBoxLayout(self)
+
+        # Auto-Refresh interval section
+        refresh_group = QGroupBox("Auto-Refresh Times")
+        refresh_layout = QVBoxLayout(refresh_group)
+        self.interval_group = QButtonGroup(self)
+        self.interval_group.setExclusive(True)
+
+        matched = False
+        for label, ms in self.INTERVAL_OPTIONS:
+            radio = QRadioButton(label)
+            self.interval_group.addButton(radio, ms)
+            refresh_layout.addWidget(radio)
+            if ms == current_interval_ms:
+                radio.setChecked(True)
+                matched = True
+
+        if not matched:
+            default_btn = self.interval_group.button(self.DEFAULT_INTERVAL_MS)
+            if default_btn is not None:
+                default_btn.setChecked(True)
+
+        layout.addWidget(refresh_group)
+
+        # CPU % threshold section
+        threshold_group = QGroupBox("Hung Detection Threshold (CPU %)")
+        threshold_layout = QHBoxLayout(threshold_group)
+
+        self.cpu_slider = QSlider(Qt.Orientation.Horizontal)
+        self.cpu_slider.setRange(50, 1000)  # 5.0% to 100.0% in 0.1% increments
+        self.cpu_slider.setSingleStep(10)
+        self.cpu_slider.setPageStep(50)
+
+        self.cpu_spinbox = QDoubleSpinBox()
+        self.cpu_spinbox.setRange(5.0, 100.0)
+        self.cpu_spinbox.setDecimals(1)
+        self.cpu_spinbox.setSingleStep(1.0)
+        self.cpu_spinbox.setSuffix(" %")
+        self.cpu_spinbox.setMinimumWidth(85)
+
+        self.cpu_slider.valueChanged.connect(self._on_slider_changed)
+        self.cpu_spinbox.valueChanged.connect(self._on_spinbox_changed)
+
+        clamped_threshold = max(5.0, min(100.0, float(current_cpu_threshold)))
+        self.cpu_spinbox.setValue(clamped_threshold)
+
+        threshold_layout.addWidget(self.cpu_slider)
+        threshold_layout.addWidget(self.cpu_spinbox)
+        layout.addWidget(threshold_group)
+
+        # Bottom action buttons
+        btn_row = QHBoxLayout()
+        self.restore_btn = QPushButton("Restore Defaults")
+        self.restore_btn.clicked.connect(self._restore_defaults)
+        btn_row.addWidget(self.restore_btn)
+
+        btn_row.addStretch()
+
+        button_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        button_box.accepted.connect(self.accept)
+        button_box.rejected.connect(self.reject)
+        btn_row.addWidget(button_box)
+        layout.addLayout(btn_row)
+
+        self._center_in_parent()
+
+    def _on_slider_changed(self, raw_val: int) -> None:
+        target = round(raw_val / 10.0, 1)
+        if not math.isclose(self.cpu_spinbox.value(), target, abs_tol=1e-6):
+            self.cpu_spinbox.blockSignals(True)
+            self.cpu_spinbox.setValue(target)
+            self.cpu_spinbox.blockSignals(False)
+
+    def _on_spinbox_changed(self, val: float) -> None:
+        target = round(val * 10)
+        if self.cpu_slider.value() != target:
+            self.cpu_slider.blockSignals(True)
+            self.cpu_slider.setValue(target)
+            self.cpu_slider.blockSignals(False)
+
+    def _restore_defaults(self) -> None:
+        btn = self.interval_group.button(self.DEFAULT_INTERVAL_MS)
+        if btn is not None:
+            btn.setChecked(True)
+        self.cpu_spinbox.setValue(self.DEFAULT_CPU_THRESHOLD)
+
+    def selected_interval_ms(self) -> int:
+        checked_id = self.interval_group.checkedId()
+        return checked_id if checked_id > 0 else self.DEFAULT_INTERVAL_MS
+
+    def selected_cpu_threshold(self) -> float:
+        return round(self.cpu_spinbox.value(), 1)
+
+    def _parent_global_rect(self) -> QRect:
+        parent = self.parentWidget()
+        if parent is None:
+            return QRect(0, 0, 800, 600)
+        top_left = parent.mapToGlobal(QPoint(0, 0))
+        return QRect(top_left, parent.size())
+
+    def _clamp_to_parent(self, pos: QPoint) -> QPoint:
+        bounds = self._parent_global_rect()
+        max_x = max(bounds.left(), bounds.right() - self.width() + 1)
+        max_y = max(bounds.top(), bounds.bottom() - self.height() + 1)
+        clamped_x = max(bounds.left(), min(pos.x(), max_x))
+        clamped_y = max(bounds.top(), min(pos.y(), max_y))
+        return QPoint(clamped_x, clamped_y)
+
+    def _center_in_parent(self) -> None:
+        bounds = self._parent_global_rect()
+        centered = QPoint(
+            bounds.left() + (bounds.width() - self.width()) // 2,
+            bounds.top() + (bounds.height() - self.height()) // 2,
+        )
+        self.move(self._clamp_to_parent(centered))
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        bounds = self._parent_global_rect()
+        self.setMaximumSize(max(1, bounds.width() - 32), max(1, bounds.height() - 32))
+        self.resize(
+            min(self.width(), self.maximumWidth()),
+            min(self.height(), self.maximumHeight()),
+        )
+        self._center_in_parent()
+
+    def moveEvent(self, event: QMoveEvent) -> None:
+        super().moveEvent(event)
+        clamped = self._clamp_to_parent(self.pos())
+        if clamped != self.pos():
+            self.move(clamped)
+
+
+class WatchdogWindow(QMainWindow):
+    DEFAULT_NAME_WIDTH = 160
+    DEFAULT_AUTO_REFRESH_MS = 300_000
+    DEFAULT_CPU_THRESHOLD = 90.0
+
+    INTERVAL_LABELS: ClassVar[dict[int, str]] = {
+        30_000: "30s",
+        60_000: "1m",
+        180_000: "3m",
+        300_000: "5m",
+    }
+
+    def __init__(self, scanner: ProcessScanner | None = None) -> None:
         super().__init__()
         self.setWindowTitle("Process Watchdog")
-        self.resize(720, 560)
+        self.resize(700, 560)
 
         self.scanner = scanner or ProcessScanner()
-        self.settings = settings or QSettings(self.SETTINGS_ORG, self.SETTINGS_APP)
-
-        # Load persisted preferences
-        saved_interval = int(
-            self.settings.value("auto_refresh_interval_ms", DEFAULT_REFRESH_INTERVAL_MS)
-        )
-        valid_intervals = {opt[1] for opt in AUTO_REFRESH_OPTIONS}
-        self._auto_refresh_interval_ms = (
-            saved_interval if saved_interval in valid_intervals else DEFAULT_REFRESH_INTERVAL_MS
-        )
-
-        saved_enabled = self.settings.value("auto_refresh_enabled", False)
-        if isinstance(saved_enabled, str):
-            auto_refresh_enabled = saved_enabled.lower() in ("true", "1", "yes")
-        else:
-            auto_refresh_enabled = bool(saved_enabled)
-
-        saved_cpu = float(self.settings.value("cpu_threshold", DEFAULT_CPU_THRESHOLD))
-        self._cpu_threshold = max(5.0, min(100.0, saved_cpu))
-
-        self.processes: List[ProcessInfo] = []
+        self.processes: list[ProcessInfo] = []
         self._process_by_pid: dict[int, ProcessInfo] = {}
-        self._worker: Optional[ScanWorker] = None
+        self._worker: ScanWorker | None = None
         self._dot_count = 0
+
+        self._settings = self._create_settings()
+        self._auto_refresh_interval_ms = int(
+            self._settings.value("auto_refresh_interval_ms", self.DEFAULT_AUTO_REFRESH_MS)
+        )
+        if self._auto_refresh_interval_ms not in self.INTERVAL_LABELS:
+            self._auto_refresh_interval_ms = self.DEFAULT_AUTO_REFRESH_MS
+
+        self._cpu_threshold = float(
+            self._settings.value("cpu_threshold", self.DEFAULT_CPU_THRESHOLD)
+        )
+        auto_refresh_enabled = self._settings.value(
+            "auto_refresh_enabled", False, type=bool
+        )
 
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(300)
@@ -319,18 +372,14 @@ class WatchdogWindow(QMainWindow):
         toolbar.addWidget(self.refresh_btn)
 
         self.auto_refresh_chk = QCheckBox(self._auto_refresh_label())
-        self.auto_refresh_chk.setChecked(auto_refresh_enabled)
+        self.auto_refresh_chk.setChecked(bool(auto_refresh_enabled))
         self.auto_refresh_chk.toggled.connect(self._on_auto_refresh_toggled)
         toolbar.addWidget(self.auto_refresh_chk)
 
-        if auto_refresh_enabled:
-            self._auto_refresh_timer.start()
-
-        self.setup_btn = QPushButton()
-        self.setup_btn.setIcon(create_gear_icon(18))
-        self.setup_btn.setToolTip("Setup")
-        self.setup_btn.setAccessibleName("Setup")
-        self.setup_btn.setFixedSize(30, 30)
+        self.setup_btn = QPushButton("Setup")
+        self.setup_btn.setIcon(create_gear_icon())
+        self.setup_btn.setIconSize(QSize(16, 16))
+        self.setup_btn.setToolTip("Configure Auto-Refresh and Hung Detection settings")
         self.setup_btn.clicked.connect(self._open_setup_dialog)
         toolbar.addWidget(self.setup_btn)
 
@@ -375,56 +424,52 @@ class WatchdogWindow(QMainWindow):
         self.status_label = QLabel("Ready")
         self.statusBar().addWidget(self.status_label)
 
-        self.refresh_processes()
-
-    def _save_settings(self) -> None:
-        self.settings.setValue("auto_refresh_interval_ms", self._auto_refresh_interval_ms)
-        self.settings.setValue("auto_refresh_enabled", self.auto_refresh_chk.isChecked())
-        self.settings.setValue("cpu_threshold", self._cpu_threshold)
-        self.settings.sync()
-
-    def _auto_refresh_label(self) -> str:
-        for _label, ms, short in AUTO_REFRESH_OPTIONS:
-            if ms == self._auto_refresh_interval_ms:
-                return f"Auto-Refresh ({short})"
-        return "Auto-Refresh (5m)"
-
-    def _create_setup_dialog(self) -> SetupDialog:
-        return SetupDialog(
-            self,
-            current_interval_ms=self._auto_refresh_interval_ms,
-            current_cpu_threshold=self._cpu_threshold,
-        )
-
-    def _open_setup_dialog(self) -> None:
-        dialog = self._create_setup_dialog()
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.apply_setup(
-                interval_ms=dialog.selected_interval_ms(),
-                cpu_threshold=dialog.selected_cpu_threshold(),
-            )
-
-    def apply_setup(self, interval_ms: int, cpu_threshold: float) -> None:
-        threshold_changed = abs(cpu_threshold - self._cpu_threshold) > 1e-6
-        self._auto_refresh_interval_ms = interval_ms
-        self._cpu_threshold = cpu_threshold
-
-        self._auto_refresh_timer.setInterval(interval_ms)
-        self.auto_refresh_chk.setText(self._auto_refresh_label())
         if self.auto_refresh_chk.isChecked():
             self._auto_refresh_timer.start()
 
-        self._save_settings()
+        self.refresh_processes()
 
-        if threshold_changed:
-            self.refresh_processes()
+    def _create_settings(self) -> QSettings:
+        return QSettings("ProcessWatchdog", "ProcessWatchdog")
+
+    def _auto_refresh_label(self) -> str:
+        short = self.INTERVAL_LABELS.get(self._auto_refresh_interval_ms, "5m")
+        return f"Auto-Refresh ({short})"
 
     def _on_auto_refresh_toggled(self, checked: bool) -> None:
+        self._settings.setValue("auto_refresh_enabled", checked)
         if checked:
             self._auto_refresh_timer.start()
         else:
             self._auto_refresh_timer.stop()
-        self._save_settings()
+
+    def _open_setup_dialog(self) -> None:
+        dialog = SetupDialog(
+            parent=self,
+            current_interval_ms=self._auto_refresh_interval_ms,
+            current_cpu_threshold=self._cpu_threshold,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._apply_setup_values(
+                dialog.selected_interval_ms(),
+                dialog.selected_cpu_threshold(),
+            )
+
+    def _apply_setup_values(self, interval_ms: int, cpu_threshold: float) -> None:
+        threshold_changed = not math.isclose(
+            self._cpu_threshold, cpu_threshold, abs_tol=1e-6
+        )
+        self._auto_refresh_interval_ms = interval_ms
+        self._cpu_threshold = cpu_threshold
+
+        self._settings.setValue("auto_refresh_interval_ms", interval_ms)
+        self._settings.setValue("cpu_threshold", cpu_threshold)
+
+        self._auto_refresh_timer.setInterval(interval_ms)
+        self.auto_refresh_chk.setText(self._auto_refresh_label())
+
+        if threshold_changed:
+            self.refresh_processes()
 
     def _update_refresh_animation(self) -> None:
         self._dot_count = (self._dot_count % 3) + 1
@@ -446,13 +491,13 @@ class WatchdogWindow(QMainWindow):
         user_only = self.scope_combo.currentText() == "Current User"
         self._worker = ScanWorker(
             self.scanner,
-            user_only=user_only,
+            user_only,
             cpu_threshold=self._cpu_threshold,
         )
         self._worker.finished.connect(self._on_scan_finished)
         self._worker.start()
 
-    def _on_scan_finished(self, processes: List[ProcessInfo]) -> None:
+    def _on_scan_finished(self, processes: list[ProcessInfo]) -> None:
         self._anim_timer.stop()
         QApplication.restoreOverrideCursor()
 
@@ -507,7 +552,9 @@ class WatchdogWindow(QMainWindow):
                 item = SortableTableItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, sort_key)
                 if col in (0, 4):
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    item.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
                 if proc.is_hung:
                     item.setBackground(orange_bg)
                     item.setForeground(black_fg)
@@ -544,9 +591,7 @@ class WatchdogWindow(QMainWindow):
         total_cols_width = sum(
             self.table.columnWidth(col) for col in range(self.table.columnCount())
         )
-        scrollbar_and_margins = (
-            self.table.verticalScrollBar().sizeHint().width() + 40
-        )
+        scrollbar_and_margins = self.table.verticalScrollBar().sizeHint().width() + 40
         desired_width = total_cols_width + scrollbar_and_margins
 
         screen = self.screen()
@@ -556,7 +601,7 @@ class WatchdogWindow(QMainWindow):
         if target_width != self.width():
             self.resize(target_width, self.height())
 
-    def _selected_process(self) -> Optional[ProcessInfo]:
+    def _selected_process(self) -> ProcessInfo | None:
         row = self.table.currentRow()
         if row < 0:
             return None
@@ -574,16 +619,17 @@ class WatchdogWindow(QMainWindow):
         if proc is None:
             return
 
+        confirm_text = (
+            f"Are you sure you want to terminate and restart:\n\n"
+            f"Name: {proc.name}\n"
+            f"PID: {proc.pid}\n"
+            f"Status: {proc.status}\n\n"
+            f"Any unsaved data in that application will be lost."
+        )
         reply = QMessageBox.question(
             self,
             "Confirm Process Reset",
-            (
-                f"Are you sure you want to terminate and restart:\n\n"
-                f"Name: {proc.name}\n"
-                f"PID: {proc.pid}\n"
-                f"Status: {proc.status}\n\n"
-                f"Any unsaved data in that application will be lost."
-            ),
+            confirm_text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

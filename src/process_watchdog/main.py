@@ -1,5 +1,7 @@
 import sys
+
 from PySide6.QtWidgets import QApplication
+
 from process_watchdog.gui import WatchdogWindow
 
 

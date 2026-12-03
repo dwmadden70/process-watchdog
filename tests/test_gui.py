@@ -1,18 +1,28 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox
+
 from process_watchdog.detector import ProcessInfo
-from process_watchdog.gui import WatchdogWindow
+from process_watchdog.gui import SetupDialog, WatchdogWindow
 
 
-def _make_settings(tmp_path: Path) -> QSettings:
-    """Creates an isolated INI-backed QSettings instance for tests."""
-    return QSettings(str(tmp_path / "watchdog_test.ini"), QSettings.Format.IniFormat)
+@pytest.fixture(autouse=True)
+def isolated_qsettings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Directs QSettings to a temporary directory so user settings stay clean."""
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path))
+    monkeypatch.setattr(
+        WatchdogWindow,
+        "_create_settings",
+        lambda self: QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat),
+    )
 
 
-def _sample_processes():
+def _sample_processes() -> list[ProcessInfo]:
     return [
         ProcessInfo(
             pid=101,
@@ -40,11 +50,11 @@ def _wait_for_scan(qtbot, window: WatchdogWindow) -> None:
     qtbot.waitUntil(lambda: window.refresh_btn.isEnabled(), timeout=3000)
 
 
-def test_gui_highlights_hung_processes(qtbot, tmp_path):
+def test_gui_highlights_hung_processes(qtbot) -> None:
     mock_scanner = MagicMock()
     mock_scanner.scan.return_value = _sample_processes()
 
-    window = WatchdogWindow(scanner=mock_scanner, settings=_make_settings(tmp_path))
+    window = WatchdogWindow(scanner=mock_scanner)
     qtbot.addWidget(window)
     _wait_for_scan(qtbot, window)
 
@@ -62,11 +72,11 @@ def test_gui_highlights_hung_processes(qtbot, tmp_path):
     assert healthy_item.font().bold() is False
 
 
-def test_gui_search_filter_and_auto_refresh_toggle(qtbot, tmp_path):
+def test_gui_search_filter_and_auto_refresh_toggle(qtbot) -> None:
     mock_scanner = MagicMock()
     mock_scanner.scan.return_value = _sample_processes()
 
-    window = WatchdogWindow(scanner=mock_scanner, settings=_make_settings(tmp_path))
+    window = WatchdogWindow(scanner=mock_scanner)
     qtbot.addWidget(window)
     _wait_for_scan(qtbot, window)
 
@@ -95,79 +105,77 @@ def test_gui_search_filter_and_auto_refresh_toggle(qtbot, tmp_path):
     assert window._auto_refresh_timer.isActive() is False
 
 
-def test_setup_dialog_modal_confined_cpu_sync_and_persistence(qtbot, tmp_path):
-    settings_path = tmp_path / "persist.ini"
+def test_gui_setup_dialog_modal_confined_and_persistent(qtbot) -> None:
     mock_scanner = MagicMock()
     mock_scanner.scan.return_value = _sample_processes()
 
-    window = WatchdogWindow(
-        scanner=mock_scanner,
-        settings=QSettings(str(settings_path), QSettings.Format.IniFormat),
-    )
-    qtbot.addWidget(window)
+    window = WatchdogWindow(scanner=mock_scanner)
+    window.resize(720, 560)
     window.show()
+    qtbot.addWidget(window)
     _wait_for_scan(qtbot, window)
 
-    # Gear icon should be populated
-    assert window.setup_btn.icon().isNull() is False
+    assert not window.setup_btn.icon().isNull()
 
-    dialog = window._create_setup_dialog()
+    dialog = SetupDialog(
+        parent=window,
+        current_interval_ms=window._auto_refresh_interval_ms,
+        current_cpu_threshold=window._cpu_threshold,
+    )
     qtbot.addWidget(dialog)
-    dialog.show()
-
-    # Modal & exclusive radio group with 4 options
     assert dialog.isModal() is True
-    assert dialog.button_group.exclusive() is True
-    assert len(dialog.button_group.buttons()) == 4
+    assert len(dialog.interval_group.buttons()) == 4
+    assert dialog.interval_group.exclusive() is True
 
-    # Attempting to move dialog outside parent window gets clamped inside parent
-    parent_origin = window.mapToGlobal(QPoint(0, 0))
-    dialog.move(parent_origin.x() + 5000, parent_origin.y() + 5000)
-    assert dialog.x() + dialog.width() <= parent_origin.x() + window.width()
-    assert dialog.y() + dialog.height() <= parent_origin.y() + window.height()
+    # Verify clamping keeps dialog within parent window bounds
+    window.move(window.pos() + QPoint(80, 60))
+    dialog.show()
+    parent_top_left = window.mapToGlobal(QPoint(0, 0))
+    assert abs(
+        dialog.x() + dialog.width() // 2 - (parent_top_left.x() + window.width() // 2)
+    ) <= 1
+    assert abs(
+        dialog.y() + dialog.height() // 2 - (parent_top_left.y() + window.height() // 2)
+    ) <= 1
 
-    # Verify slider and spinbox synchronize bidirectionally
-    dialog.cpu_slider.setValue(755)  # 75.5%
-    assert dialog.cpu_spinbox.value() == 75.5
+    dialog.move(QPoint(-500, -500))
+    assert dialog.x() >= parent_top_left.x()
+    assert dialog.y() >= parent_top_left.y()
+    dialog.move(parent_top_left + QPoint(5000, 5000))
+    assert dialog.x() + dialog.width() <= parent_top_left.x() + window.width()
+    assert dialog.y() + dialog.height() <= parent_top_left.y() + window.height()
 
-    dialog.cpu_spinbox.setValue(62.0)
-    assert dialog.cpu_slider.value() == 620
+    # Select 30 secs and set CPU threshold to 75.0% via slider
+    dialog.interval_group.button(30_000).setChecked(True)
+    dialog.cpu_slider.setValue(750)
+    assert dialog.cpu_spinbox.value() == 75.0
 
-    # Select 30 secs (30,000 ms) and accept
-    dialog._radios[30_000].setChecked(True)
-    dialog.accept()
-
-    window.auto_refresh_chk.setChecked(True)
-    window.apply_setup(
-        interval_ms=dialog.selected_interval_ms(),
-        cpu_threshold=dialog.selected_cpu_threshold(),
+    window._apply_setup_values(
+        dialog.selected_interval_ms(),
+        dialog.selected_cpu_threshold(),
     )
     _wait_for_scan(qtbot, window)
 
     assert window._auto_refresh_timer.interval() == 30_000
     assert window.auto_refresh_chk.text() == "Auto-Refresh (30s)"
-    assert mock_scanner.scan.call_args.kwargs["cpu_threshold"] == 62.0
+    assert window._cpu_threshold == 75.0
+    assert mock_scanner.scan.call_args.kwargs["cpu_threshold"] == 75.0
 
-    # Simulate application restart with a new WatchdogWindow reading the same QSettings
-    window2 = WatchdogWindow(
-        scanner=mock_scanner,
-        settings=QSettings(str(settings_path), QSettings.Format.IniFormat),
-    )
+    # Simulate app restart and confirm QSettings restored values
+    window2 = WatchdogWindow(scanner=mock_scanner)
     qtbot.addWidget(window2)
     _wait_for_scan(qtbot, window2)
 
-    assert window2._auto_refresh_interval_ms == 30_000
-    assert window2.auto_refresh_chk.isChecked() is True
+    assert window2._auto_refresh_timer.interval() == 30_000
     assert window2.auto_refresh_chk.text() == "Auto-Refresh (30s)"
-    assert window2._cpu_threshold == 62.0
-    assert mock_scanner.scan.call_args.kwargs["cpu_threshold"] == 62.0
+    assert window2._cpu_threshold == 75.0
 
 
-def test_gui_column_sorting_and_dynamic_width(qtbot, tmp_path):
+def test_gui_column_sorting_and_dynamic_width(qtbot) -> None:
     mock_scanner = MagicMock()
     mock_scanner.scan.return_value = _sample_processes()
 
-    window = WatchdogWindow(scanner=mock_scanner, settings=_make_settings(tmp_path))
+    window = WatchdogWindow(scanner=mock_scanner)
     qtbot.addWidget(window)
     _wait_for_scan(qtbot, window)
 
@@ -199,11 +207,16 @@ def test_gui_column_sorting_and_dynamic_width(qtbot, tmp_path):
 @patch("process_watchdog.gui.QMessageBox.information")
 @patch("process_watchdog.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes)
 @patch("process_watchdog.gui.reset_process", return_value=(True, "Successfully restarted frozen_app.exe"))
-def test_gui_select_and_reset_process(mock_reset, _mock_question, _mock_info, qtbot, tmp_path):
+def test_gui_select_and_reset_process(
+    mock_reset: MagicMock,
+    _mock_question: MagicMock,
+    _mock_info: MagicMock,
+    qtbot,
+) -> None:
     mock_scanner = MagicMock()
     mock_scanner.scan.return_value = _sample_processes()
 
-    window = WatchdogWindow(scanner=mock_scanner, settings=_make_settings(tmp_path))
+    window = WatchdogWindow(scanner=mock_scanner)
     qtbot.addWidget(window)
     _wait_for_scan(qtbot, window)
 

@@ -1,23 +1,19 @@
 # Process Watchdog
 
-A cross-platform desktop utility built with **PySide6 (Qt 6)** and **psutil** that monitors system-wide or current-user processes across **Windows, Linux, and macOS**, highlights hung or unresponsive processes, and lets you safely terminate and restart them with a single click.
-
----
+A cross-platform desktop utility built with **Python 3.14+**, **PySide6 (Qt 6)**, and **psutil** that monitors system-wide or current-user processes across **Windows, Linux, and macOS**, highlights hung processes in **orange with bold black text**, and lets you safely terminate and restart them.
 
 ## Features
 
-* **Cross-Platform Hung Detection (`detector.py`)**:
-  * **Windows**: Detects frozen GUI applications (`NOT RESPONDING`) in a single non-blocking batch `tasklist` call.
-  * **Windows, Linux & macOS**: Flags zombie processes (`STATUS_ZOMBIE`) and sustained CPU spikes above a configurable threshold.
-* **High-Visibility Highlighting**: Hung processes are highlighted with an **orange background (`#FFA500`) and bold black text**.
-* **Safe One-Click Process Reset**: Terminates the selected process gracefully (`SIGTERM`), escalates to force-kill (`SIGKILL` / `TerminateProcess`) if unresponsive, and restarts it using its original command line (or `open -n` for macOS `.app` bundles).
-* **Responsive Background Scanning**: Runs scans in a `QThread` with an animated `"Refreshing..."` indicator and busy cursor so the UI never freezes.
-* **Live Search & Clickable Column Sorting**: Filter immediately by process name, PID, or username, and click any column header to sort numerically or alphabetically.
-* **Setup Dialog & Persistent Preferences (`QSettings`)**:
-  * Click the gear icon button to configure **Auto-Refresh intervals** (`30 secs`, `1 min`, `3 min`, or `5 min`) and customize the **CPU % hung detection threshold** (`5.0%` – `100.0%`).
-  * Preferences are saved automatically across restarts via `QSettings`.
-
----
+- **Cross-Platform Hung Detection**: Flags zombie processes, processes exceeding your configured CPU % threshold, and Windows `NOT RESPONDING` GUI applications.
+- **Non-Blocking Background Scans**: Uses a `QThread` worker (`ScanWorker`) with an animated `Refreshing...` status button and wait cursor so the interface never freezes.
+- **High-Visibility Highlighting**: Hung processes are highlighted with an `#FFA500` orange background and bold black text.
+- **Live Search & Sortable Columns**: Filter instantly by process name, PID, or username, and click any column header to sort numerically or alphabetically.
+- **Setup & Persistent Preferences (`QSettings`)**:
+  - Configurable **Auto-Refresh** intervals (`30 secs`, `1 min`, `3 min`, `5 min`).
+  - Synchronized **CPU % threshold** slider and spinner (`5.0%` – `100.0%`).
+  - Opens as a window-modal dialog centered and constrained within the main window.
+  - Preferences persist automatically across restarts via `QSettings`.
+- **Safe Process Reset**: Confirmation dialog before terminating (`SIGTERM` / `TerminateProcess` with `SIGKILL` fallback) and restarting the application (including macOS `.app` bundles).
 
 ## Project Structure
 
@@ -25,62 +21,71 @@ A cross-platform desktop utility built with **PySide6 (Qt 6)** and **psutil** th
 process-watchdog/
 ├── .github/
 │   └── workflows/
-│       └── release.yml          # Builds standalone Windows, Linux, and macOS executables
+│       └── release.yml        # Automated CI tests, Ruff checks, and multi-OS builds
 ├── src/
 │   └── process_watchdog/
 │       ├── __init__.py
-│       ├── detector.py          # Cross-platform ProcessScanner and reset logic
-│       ├── gui.py               # PySide6 main window, Setup dialog, and QSettings
-│       └── main.py              # Application entry point
+│       ├── detector.py        # Cross-platform ProcessScanner and reset logic
+│       ├── gui.py             # PySide6 GUI, Setup dialog, and QSettings persistence
+│       └── main.py            # Application entry point
 ├── tests/
-│   ├── test_detector.py         # Unit tests for process scanning and resets
-│   └── test_gui.py              # GUI, Setup dialog, and QSettings persistence tests
-├── build.py                     # Local PyInstaller build script for dist/
-├── pyproject.toml
-├── requirements.txt
+│   ├── test_detector.py       # Unit tests for process scanning and resets
+│   └── test_gui.py            # Qt GUI, Setup dialog, and persistence tests
+├── build.py                   # Cross-platform PyInstaller build helper
+├── build_windows.bat          # One-click Windows standalone executable builder
+├── pyproject.toml             # uv, Ruff, pytest, and build configuration
 └── README.md
 ```
 
----
+## Quick Start with `uv`
 
-## Installation & Running from Source
+This project uses **[uv](https://docs.astral.sh/uv/)** for dependency management and **Ruff** for linting and formatting.
 
-1. **Create and activate a virtual environment**:
-   ```bash
-   python -m venv .venv
-   # Windows:
-   .venv\Scripts\activate
-   # Linux / macOS:
-   source .venv/bin/activate
-   ```
+### 1. Install `uv`
 
-2. **Install dependencies**:
-   ```bash
-   pip install -e ".[dev]"
-   ```
+- **Windows (PowerShell):**
+  ```powershell
+  winget install --id=astral-sh.uv -e
+  ```
+- **macOS / Linux:**
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
 
-3. **Launch the application**:
-   ```bash
-   process-watchdog
-   ```
+### 2. Sync Environment and Run
 
-4. **Run the automated test suite**:
-   ```bash
-   pytest
-   ```
+```bash
+uv venv
+uv sync --all-groups
+uv run process-watchdog
+```
 
----
+## Development Commands
+
+- **Run the test suite:**
+  ```bash
+  uv run pytest
+  ```
+- **Lint and check formatting with Ruff:**
+  ```bash
+  uv run ruff check .
+  uv run ruff format --check .
+  ```
 
 ## Building Standalone Executables (`dist/`)
 
-End users who do not have Python installed can run standalone executables compiled with **PyInstaller**:
+End users without Python installed can run standalone executables built via PyInstaller.
 
-* **Local Build (current OS)**:
-  ```bash
-  pip install pyinstaller
-  python build.py
+- **Windows (local one-click script):**
+  ```powershell
+  .uild_windows.bat
   ```
-  Outputs the executable to `dist/process-watchdog.exe` (Windows), `dist/process-watchdog.app` (macOS), or `dist/process-watchdog` (Linux).
+  Outputs `dist\process-watchdog.exe`.
 
-* **Cross-Platform Builds via GitHub Actions**:
+- **Any OS (local Python build script):**
+  ```bash
+  uv run python build.py
+  ```
+
+- **All Three OSes (GitHub Actions):**
   Push to `main` or push a version tag (e.g., `git tag v1.0.0 && git push --tags`) to trigger `.github/workflows/release.yml`, which builds `dist-windows`, `dist-linux`, and `dist-macos` artifacts in parallel.

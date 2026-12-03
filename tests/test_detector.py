@@ -1,9 +1,18 @@
 from unittest.mock import MagicMock, patch
+
 import psutil
+
 from process_watchdog.detector import ProcessInfo, ProcessScanner, reset_process
 
 
-def _make_mock_proc(pid, name, username, status, cpu, cmdline):
+def _make_mock_proc(
+    pid: int,
+    name: str,
+    username: str,
+    status: str,
+    cpu: float,
+    cmdline: list[str],
+) -> MagicMock:
     proc = MagicMock()
     proc.info = {
         "pid": pid,
@@ -18,7 +27,10 @@ def _make_mock_proc(pid, name, username, status, cpu, cmdline):
 
 @patch("process_watchdog.detector.get_windows_unresponsive_pids", return_value={202})
 @patch("process_watchdog.detector.psutil.process_iter")
-def test_scanner_detects_hung_and_filters_user(mock_iter, _mock_win):
+def test_scanner_detects_hung_and_filters_user(
+    mock_iter: MagicMock,
+    _mock_win: MagicMock,
+) -> None:
     mock_iter.return_value = [
         _make_mock_proc(101, "healthy.exe", "alice", psutil.STATUS_RUNNING, 5.0, ["healthy.exe"]),
         _make_mock_proc(202, "frozen_ui.exe", "alice", psutil.STATUS_RUNNING, 1.0, ["frozen_ui.exe"]),
@@ -39,7 +51,10 @@ def test_scanner_detects_hung_and_filters_user(mock_iter, _mock_win):
 
 @patch("process_watchdog.detector.subprocess.Popen")
 @patch("process_watchdog.detector.psutil.Process")
-def test_reset_process_terminates_and_restarts(mock_proc_cls, mock_popen):
+def test_reset_process_terminates_and_restarts(
+    mock_proc_cls: MagicMock,
+    mock_popen: MagicMock,
+) -> None:
     mock_proc = MagicMock()
     mock_proc_cls.return_value = mock_proc
 
@@ -53,7 +68,7 @@ def test_reset_process_terminates_and_restarts(mock_proc_cls, mock_popen):
         is_hung=True,
     )
 
-    ok, msg = reset_process(info)
+    ok, _msg = reset_process(info)
     assert ok is True
     mock_proc.terminate.assert_called_once()
     mock_popen.assert_called_once()

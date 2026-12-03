@@ -2,8 +2,8 @@ import getpass
 import platform
 import subprocess
 from dataclasses import dataclass
-from typing import Dict, List, Set, Tuple
-import psutil
+
+import psutil  # type: ignore[reportMissingModuleSource]
 
 CURRENT_OS = platform.system()
 
@@ -15,11 +15,11 @@ class ProcessInfo:
     username: str
     status: str
     cpu_percent: float
-    cmdline: List[str]
+    cmdline: list[str]
     is_hung: bool
 
 
-def get_windows_unresponsive_pids() -> Set[int]:
+def get_windows_unresponsive_pids() -> set[int]:
     """Fetches all Windows 'NOT RESPONDING' PIDs in a single fast call."""
     if CURRENT_OS != "Windows":
         return set()
@@ -30,7 +30,7 @@ def get_windows_unresponsive_pids() -> Set[int]:
             text=True,
             creationflags=creationflags,
         )
-        pids: Set[int] = set()
+        pids: set[int] = set()
         for line in output.strip().splitlines():
             parts = line.split('","')
             if len(parts) >= 2 and parts[1].isdigit():
@@ -44,17 +44,17 @@ class ProcessScanner:
     """Maintains process handles across scans for non-blocking CPU measurement."""
 
     def __init__(self) -> None:
-        self._proc_cache: Dict[int, psutil.Process] = {}
+        self._proc_cache: dict[int, psutil.Process] = {}
 
     def scan(
         self,
         user_only: bool = False,
         cpu_threshold: float = 90.0,
-    ) -> List[ProcessInfo]:
+    ) -> list[ProcessInfo]:
         current_user = getpass.getuser().lower() if user_only else ""
         unresponsive_pids = get_windows_unresponsive_pids()
-        results: List[ProcessInfo] = []
-        active_pids: Set[int] = set()
+        results: list[ProcessInfo] = []
+        active_pids: set[int] = set()
 
         for proc in psutil.process_iter(["pid", "name", "username", "status", "cmdline"]):
             try:
@@ -102,7 +102,7 @@ class ProcessScanner:
         return results
 
 
-def reset_process(proc_info: ProcessInfo) -> Tuple[bool, str]:
+def reset_process(proc_info: ProcessInfo) -> tuple[bool, str]:
     """Terminates a hung process and attempts to restart it across OSes."""
     try:
         proc = psutil.Process(proc_info.pid)
@@ -119,7 +119,7 @@ def reset_process(proc_info: ProcessInfo) -> Tuple[bool, str]:
             False,
             f"Permission denied stopping PID {proc_info.pid}. Run as Administrator/sudo.",
         )
-    except Exception as exc:
+    except (psutil.Error, OSError) as exc:
         return False, f"Failed to stop PID {proc_info.pid}: {exc}"
 
     if not proc_info.cmdline:
@@ -138,7 +138,7 @@ def reset_process(proc_info: ProcessInfo) -> Tuple[bool, str]:
         else:
             subprocess.Popen(proc_info.cmdline, start_new_session=True)
         return True, f"Successfully restarted {proc_info.name} (was PID {proc_info.pid})."
-    except Exception as exc:
+    except (psutil.Error, OSError) as exc:
         return (
             True,
             f"Stopped PID {proc_info.pid}, but failed to restart: {exc}",

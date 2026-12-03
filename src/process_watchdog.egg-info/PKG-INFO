@@ -10,79 +10,93 @@ Provides-Extra: dev
 Requires-Dist: pytest>=8.0.0; extra == "dev"
 Requires-Dist: pytest-qt>=4.4.0; extra == "dev"
 
-# Process Watchdog (Cross-Platform)
+# Process Watchdog
 
-A cross-platform desktop application built with **Python**, **PySide6 (Qt 6)**, and **psutil** to monitor system-wide and user-level processes across **Windows, Linux, and macOS**, highlight hung/unresponsive processes, and safely reset (terminate and restart) them.
+A cross-platform desktop utility built with **Python 3.14+**, **PySide6 (Qt 6)**, and **psutil** that monitors system-wide or current-user processes across **Windows, Linux, and macOS**, highlights hung processes in **orange with bold black text**, and lets you safely terminate and restart them.
 
 ## Features
 
-- **Cross-Platform Support:** Works natively on Windows, Linux, and macOS (`Darwin`).
-- **System-Wide & User Scopes:** Filter between all running system processes or only processes owned by the current user.
-- **Hung Process Highlighting:** Automatically identifies hung processes (Zombie status, sustained high CPU spikes, or Windows `NOT RESPONDING` UI states) and highlights them with an **orange background** and **bold black text**.
-- **Interactive Selection & Reset:** Click any process row in the table and click **Reset Selected Process** to gracefully terminate (with forced fallback) and relaunch the application.
-- **Git & GitHub Ready:** Organized with a standard `src/` layout, `pyproject.toml`, `.gitignore`, and a `pytest` + `pytest-qt` test suite.
+- **Cross-Platform Hung Detection**: Flags zombie processes, processes exceeding your configured CPU % threshold, and Windows `NOT RESPONDING` GUI applications.
+- **Non-Blocking Background Scans**: Uses a `QThread` worker (`ScanWorker`) with an animated `Refreshing...` status button and wait cursor so the interface never freezes.
+- **High-Visibility Highlighting**: Hung processes are highlighted with an `#FFA500` orange background and bold black text.
+- **Live Search & Sortable Columns**: Filter instantly by process name, PID, or username, and click any column header to sort numerically or alphabetically.
+- **Setup & Persistent Preferences (`QSettings`)**:
+  - Configurable **Auto-Refresh** intervals (`30 secs`, `1 min`, `3 min`, `5 min`).
+  - Synchronized **CPU % threshold** slider and spinner (`5.0%` – `100.0%`).
+  - Preferences persist automatically across restarts via `QSettings`.
+- **Safe Process Reset**: Confirmation dialog before terminating (`SIGTERM` / `TerminateProcess` with `SIGKILL` fallback) and restarting the application (including macOS `.app` bundles).
 
 ## Project Structure
 
 ```text
 process-watchdog/
-├── .gitignore
-├── pyproject.toml
-├── requirements.txt
-├── README.md
+├── .github/
+│   └── workflows/
+│       └── release.yml        # Automated CI tests, Ruff checks, and multi-OS builds
 ├── src/
 │   └── process_watchdog/
 │       ├── __init__.py
-│       ├── detector.py      # Cross-platform process scanning & reset logic
-│       ├── gui.py           # PySide6 desktop GUI with orange/bold highlighting
-│       └── main.py          # Application entry point
-└── tests/
-    ├── __init__.py
-    ├── test_detector.py     # Unit tests for detection & OS-specific resets
-    └── test_gui.py          # GUI tests for row styling & reset button actions
+│       ├── detector.py        # Cross-platform ProcessScanner and reset logic
+│       ├── gui.py             # PySide6 GUI, Setup dialog, and QSettings persistence
+│       └── main.py            # Application entry point
+├── tests/
+│   ├── test_detector.py       # Unit tests for process scanning and resets
+│   └── test_gui.py            # Qt GUI, Setup dialog, and persistence tests
+├── build.py                   # Cross-platform PyInstaller build helper
+├── build_windows.bat          # One-click Windows standalone executable builder
+├── pyproject.toml             # uv, Ruff, pytest, and build configuration
+└── README.md
 ```
 
-## Setup & Installation
+## Quick Start with `uv`
 
-1. **Clone or extract the repository:**
-   ```bash
-   cd process-watchdog
-   ```
+This project uses **[uv](https://docs.astral.sh/uv/)** for dependency management and **Ruff** for linting and formatting.
 
-2. **Create and activate a virtual environment:**
-   - **macOS / Linux:**
-     ```bash
-     python3 -m venv .venv
-     source .venv/bin/activate
-     ```
-   - **Windows (PowerShell):**
-     ```powershell
-     python -m venv .venv
-     .venv\Scripts\Activate.ps1
-     ```
+### 1. Install `uv`
 
-3. **Install dependencies (including dev/test tools):**
-   ```bash
-   pip install -e ".[dev]"
-   ```
-   *(Alternatively: `pip install -r requirements.txt`)*
+- **Windows (PowerShell):**
+  ```powershell
+  winget install --id=astral-sh.uv -e
+  ```
+- **macOS / Linux:**
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
 
-## Usage
+### 2. Sync Environment and Run
 
-Run the application:
 ```bash
-process-watchdog
-```
-Or run directly via Python:
-```bash
-PYTHONPATH=src python -m process_watchdog.main
+uv venv
+uv sync --all-groups
+uv run process-watchdog
 ```
 
-> **Note on Permissions:** Viewing or resetting system-wide processes owned by other users or root/SYSTEM requires running your terminal as **Administrator** (Windows) or with **`sudo`** (Linux/macOS).
+## Development Commands
 
-## Running Tests
+- **Run the test suite:**
+  ```bash
+  uv run pytest
+  ```
+- **Lint and check formatting with Ruff:**
+  ```bash
+  uv run ruff check .
+  uv run ruff format --check .
+  ```
 
-Run the automated test suite with `pytest`:
-```bash
-pytest -v
-```
+## Building Standalone Executables (`dist/`)
+
+End users without Python installed can run standalone executables built via PyInstaller.
+
+- **Windows (local one-click script):**
+  ```powershell
+  .uild_windows.bat
+  ```
+  Outputs `dist\process-watchdog.exe`.
+
+- **Any OS (local Python build script):**
+  ```bash
+  uv run python build.py
+  ```
+
+- **All Three OSes (GitHub Actions):**
+  Push to `main` or push a version tag (e.g., `git tag v1.0.0 && git push --tags`) to trigger `.github/workflows/release.yml`, which builds `dist-windows`, `dist-linux`, and `dist-macos` artifacts in parallel.
