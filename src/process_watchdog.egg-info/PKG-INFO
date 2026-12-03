@@ -23,6 +23,7 @@ A cross-platform desktop utility built with **Python 3.14+**, **PySide6 (Qt 6)**
 - **Setup & Persistent Preferences (`QSettings`)**:
   - Configurable **Auto-Refresh** intervals (`30 secs`, `1 min`, `3 min`, `5 min`).
   - Synchronized **CPU % threshold** slider and spinner (`5.0%` – `100.0%`).
+  - Opens as a window-modal dialog centered and constrained within the main window.
   - Preferences persist automatically across restarts via `QSettings`.
 - **Safe Process Reset**: Confirmation dialog before terminating (`SIGTERM` / `TerminateProcess` with `SIGKILL` fallback) and restarting the application (including macOS `.app` bundles).
 

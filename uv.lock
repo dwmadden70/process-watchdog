@@ -65,6 +65,12 @@ dev = [
     { name = "pytest-qt" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-qt" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "psutil", specifier = ">=5.9.8" },
@@ -73,6 +79,12 @@ requires-dist = [
     { name = "pytest-qt", marker = "extra == 'dev'", specifier = ">=4.4.0" },
 ]
 provides-extras = ["dev"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-qt", specifier = ">=4.5.0" },
+]
 
 [[package]]
 name = "psutil"
