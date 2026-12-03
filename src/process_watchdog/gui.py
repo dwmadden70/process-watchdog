@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QFont,
     QIcon,
     QKeyEvent,
+    QKeySequence,
     QMoveEvent,
     QPainter,
     QPainterPath,
@@ -32,6 +33,7 @@ from PySide6.QtGui import (
     QPixmap,
     QPolygonF,
     QResizeEvent,
+    QShortcut,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -910,7 +912,7 @@ class WatchdogWindow(QMainWindow):
 
         toolbar.addStretch()
 
-        self.reset_btn = QPushButton("Reset Selected Process")
+        self.reset_btn = QPushButton("Reset Process")
         self.reset_btn.setObjectName("dangerButton")
         self.reset_btn.setEnabled(False)
         self.reset_btn.clicked.connect(self._on_reset_clicked)
@@ -945,6 +947,7 @@ class WatchdogWindow(QMainWindow):
         self.table.setColumnWidth(1, self.DEFAULT_NAME_WIDTH)
 
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.itemActivated.connect(lambda item: self._on_reset_clicked())
         layout.addWidget(self.table)
 
         # Status bar
@@ -956,6 +959,7 @@ class WatchdogWindow(QMainWindow):
         if self.auto_refresh_chk.isChecked():
             self._auto_refresh_timer.start()
 
+        self._setup_shortcuts()
         self.refresh_processes()
 
     @property
@@ -1252,3 +1256,86 @@ class WatchdogWindow(QMainWindow):
             QMessageBox.warning(self, "Reset Failed", message)
 
         self.refresh_processes()
+
+    def _setup_shortcuts(self) -> None:
+        """Registers window-wide keyboard shortcuts and updates tooltips."""
+        # Refresh (F5 and Ctrl+R)
+        for seq in ("F5", "Ctrl+R"):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(self._trigger_refresh_shortcut)
+        self.refresh_btn.setToolTip("Refresh process list (F5 or Ctrl+R)")
+
+        # Focus search filter (Ctrl+F)
+        focus_search = QShortcut(QKeySequence.StandardKey.Find, self)
+        focus_search.setContext(Qt.ShortcutContext.WindowShortcut)
+        focus_search.activated.connect(self._focus_search_input)
+        self.search_input.setToolTip("Filter processes (Ctrl+F)")
+
+        # Clear filter or return focus to table (Esc)
+        escape_sc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        escape_sc.setContext(Qt.ShortcutContext.WindowShortcut)
+        escape_sc.activated.connect(self._handle_escape_shortcut)
+
+        # Reset selected process (Delete / Ctrl+Backspace)
+        for seq in ("Delete", "Ctrl+Delete"):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(self._trigger_reset_shortcut)
+        self.reset_btn.setToolTip("Terminate and restart selected process (Delete)")
+
+        # Open Setup dialog (Ctrl+,)
+        setup_sc = QShortcut(QKeySequence("Ctrl+,"), self)
+        setup_sc.setContext(Qt.ShortcutContext.WindowShortcut)
+        setup_sc.activated.connect(self._open_setup_dialog)
+        self.setup_btn.setToolTip(
+            "Configure Theme, Auto-Refresh, and Hung Detection settings (Ctrl+,)"
+        )
+
+        # Toggle Scope between System-Wide and Current User (Ctrl+U)
+        scope_sc = QShortcut(QKeySequence("Ctrl+U"), self)
+        scope_sc.setContext(Qt.ShortcutContext.WindowShortcut)
+        scope_sc.activated.connect(self._toggle_scope)
+        self.scope_combo.setToolTip("Toggle process scope (Ctrl+U)")
+
+        # Toggle Auto-Refresh (Ctrl+Shift+A)
+        auto_sc = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
+        auto_sc.setContext(Qt.ShortcutContext.WindowShortcut)
+        auto_sc.activated.connect(self.auto_refresh_chk.toggle)
+        self.auto_refresh_chk.setToolTip("Toggle automatic refresh (Ctrl+Shift+A)")
+
+        # Quit application (Ctrl+Q)
+        quit_sc = QShortcut(QKeySequence.StandardKey.Quit, self)
+        quit_sc.setContext(Qt.ShortcutContext.WindowShortcut)
+        quit_sc.activated.connect(self.close)
+
+    def _trigger_refresh_shortcut(self) -> None:
+        if self.refresh_btn.isEnabled() and self._active_setup_dialog is None:
+            self.refresh_processes()
+
+    def _focus_search_input(self) -> None:
+        if self._active_setup_dialog is None:
+            self.search_input.setFocus()
+            self.search_input.selectAll()
+
+    def _handle_escape_shortcut(self) -> None:
+        # Let SetupDialog handle Escape when open
+        if self._active_setup_dialog is not None and self._active_setup_dialog.isVisible():
+            return
+        if self.search_input.text():
+            self.search_input.clear()
+        elif self.search_input.hasFocus():
+            self.table.setFocus()
+
+    def _trigger_reset_shortcut(self) -> None:
+        if (
+            self.reset_btn.isEnabled()
+            and self._active_setup_dialog is None
+            and not self.search_input.hasFocus()
+        ):
+            self._on_reset_clicked()
+
+    def _toggle_scope(self) -> None:
+        if self.scope_combo.isEnabled() and self._active_setup_dialog is None:
+            next_idx = (self.scope_combo.currentIndex() + 1) % self.scope_combo.count()
+            self.scope_combo.setCurrentIndex(next_idx)
