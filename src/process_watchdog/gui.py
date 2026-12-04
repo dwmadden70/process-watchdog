@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSlider,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -703,6 +704,15 @@ class SetupDialog(QFrame):
         button_box.rejected.connect(self.reject)
         btn_row.addWidget(button_box)
         layout.addLayout(btn_row)
+
+        # Force standard icons to appear in BOTH PowerShell and Bash:
+        ok_btn = button_box.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_btn = button_box.button(QDialogButtonBox.StandardButton.Cancel)
+
+        if ok_btn is not None:
+            ok_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton))
+        if cancel_btn is not None:
+            cancel_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogCancelButton))
 
         outer_layout.addWidget(body)
 
